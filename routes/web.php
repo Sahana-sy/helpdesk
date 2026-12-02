@@ -15,6 +15,11 @@ function helpdeskState(): array
     return $state;
 }
 
+function withHelpdeskStateLock(Closure $action)
+{
+    return Cache::lock('it-centre-helpdesk.state.lock', 10)->block(5, $action);
+}
+
 function recordHelpdeskActivity(array $state, string $username, string $action): void
 {
     $state['activity'][] = [
@@ -48,7 +53,7 @@ Route::post('/login', function (Request $request) {
     $request->session()->regenerate();
     $request->session()->put('helpdesk_user', $username);
 
-    recordHelpdeskActivity(helpdeskState(), $username, 'Signed in');
+    withHelpdeskStateLock(fn () => recordHelpdeskActivity(helpdeskState(), $username, 'Signed in'));
 
     return redirect()->route('dashboard');
 })->middleware('throttle:10,1')->name('login.submit');
@@ -84,6 +89,34 @@ Route::get('/dashboard', function (Request $request) {
     ]);
 })->name('dashboard');
 
+Route::post('/tickets', function (Request $request) {
+    $username = $request->session()->get('helpdesk_user');
+
+    if (!$username) {
+        return redirect()->route('login');
+    }
+
+    abort_unless(config('helpdesk.users.' . $username . '.role') === 'analyst', 403);
+
+    $data = $request->validate([
+        'title' => ['required', 'string', 'max:120'],
+    ]);
+
+    return withHelpdeskStateLock(function () use ($username, $data) {
+        $state = helpdeskState();
+        $id = $state['tickets'] ? max(array_keys($state['tickets'])) + 1 : 1;
+        $state['tickets'][$id] = [
+            'title' => $data['title'],
+            'status' => 'Open',
+            'assigned_to' => null,
+        ];
+
+        recordHelpdeskActivity($state, $username, "Created ticket #{$id}");
+
+        return redirect()->route('dashboard')->with('message', "Ticket #{$id} created.");
+    });
+})->name('tickets.store');
+
 Route::post('/tickets/{id}/assign', function (Request $request, int $id) {
     $username = $request->session()->get('helpdesk_user');
 
@@ -104,19 +137,21 @@ Route::post('/tickets/{id}/assign', function (Request $request, int $id) {
         return back()->withErrors(['agent' => 'Choose one of the three agents.']);
     }
 
-    $state = helpdeskState();
-    abort_unless(isset($state['tickets'][$id]), 404);
+    return withHelpdeskStateLock(function () use ($username, $id, $agent) {
+        $state = helpdeskState();
+        abort_unless(isset($state['tickets'][$id]), 404);
 
-    if ($state['tickets'][$id]['status'] !== 'Open') {
-        return back()->withErrors(['ticket' => 'Only open tickets can be assigned.']);
-    }
+        if ($state['tickets'][$id]['status'] !== 'Open') {
+            return back()->withErrors(['ticket' => 'Only open tickets can be assigned.']);
+        }
 
-    $state['tickets'][$id]['status'] = 'Assigned';
-    $state['tickets'][$id]['assigned_to'] = $agent;
+        $state['tickets'][$id]['status'] = 'Assigned';
+        $state['tickets'][$id]['assigned_to'] = $agent;
 
-    recordHelpdeskActivity($state, $username, "Assigned ticket #{$id} to {$agent}");
+        recordHelpdeskActivity($state, $username, "Assigned ticket #{$id} to {$agent}");
 
-    return redirect()->route('dashboard')->with('message', 'Ticket assigned.');
+        return redirect()->route('dashboard')->with('message', 'Ticket assigned.');
+    });
 })->whereNumber('id')->name('tickets.assign');
 
 Route::post('/tickets/{id}/resolve', function (Request $request, int $id) {
@@ -129,26 +164,28 @@ Route::post('/tickets/{id}/resolve', function (Request $request, int $id) {
     $users = config('helpdesk.users');
     abort_unless($users[$username]['role'] === 'agent', 403);
 
-    $state = helpdeskState();
-    abort_unless(isset($state['tickets'][$id]), 404);
-    abort_unless($state['tickets'][$id]['assigned_to'] === $username, 403);
+    return withHelpdeskStateLock(function () use ($username, $id) {
+        $state = helpdeskState();
+        abort_unless(isset($state['tickets'][$id]), 404);
+        abort_unless($state['tickets'][$id]['assigned_to'] === $username, 403);
 
-    if ($state['tickets'][$id]['status'] !== 'Assigned') {
-        return back()->withErrors(['ticket' => 'Only assigned tickets can be resolved.']);
-    }
+        if ($state['tickets'][$id]['status'] !== 'Assigned') {
+            return back()->withErrors(['ticket' => 'Only assigned tickets can be resolved.']);
+        }
 
-    $state['tickets'][$id]['status'] = 'Resolved';
+        $state['tickets'][$id]['status'] = 'Resolved';
 
-    recordHelpdeskActivity($state, $username, "Resolved ticket #{$id}");
+        recordHelpdeskActivity($state, $username, "Resolved ticket #{$id}");
 
-    return redirect()->route('dashboard')->with('message', 'Ticket resolved.');
+        return redirect()->route('dashboard')->with('message', 'Ticket resolved.');
+    });
 })->whereNumber('id')->name('tickets.resolve');
 
 Route::post('/logout', function (Request $request) {
     $username = $request->session()->get('helpdesk_user');
 
     if ($username) {
-        recordHelpdeskActivity(helpdeskState(), $username, 'Signed out');
+        withHelpdeskStateLock(fn () => recordHelpdeskActivity(helpdeskState(), $username, 'Signed out'));
     }
 
     $request->session()->invalidate();

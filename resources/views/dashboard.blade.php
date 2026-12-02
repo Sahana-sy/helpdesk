@@ -19,6 +19,16 @@
         </ul>
     @endif
 
+    @if ($user['role'] === 'analyst')
+        <h2>Create ticket</h2>
+        <form method="POST" action="{{ route('tickets.store') }}">
+            @csrf
+            <label for="ticket-title">Issue title</label>
+            <input id="ticket-title" name="title" value="{{ old('title') }}" maxlength="120" required>
+            <p><button type="submit">Create ticket</button></p>
+        </form>
+    @endif
+
     <h2>Tickets</h2>
 
     <div class="table-wrap">
