@@ -1,0 +1,155 @@
+<?php
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Route;
+
+function helpdeskState(): array
+{
+    return Cache::get('it-centre-helpdesk.state', [
+        'tickets' => config('helpdesk.tickets'),
+        'activity' => [],
+    ]);
+}
+
+function recordHelpdeskActivity(array $state, string $username, string $action): void
+{
+    $state['activity'][] = [
+        'time' => now('Asia/Colombo')->format('Y-m-d H:i:s'),
+        'user' => $username,
+        'action' => $action,
+    ];
+
+    Cache::forever('it-centre-helpdesk.state', $state);
+}
+
+Route::view('/', 'landing')->name('landing');
+Route::view('/login', 'login')->name('login');
+
+Route::post('/login', function (Request $request) {
+    $data = $request->validate([
+        'username' => ['required', 'string', 'max:30'],
+        'password' => ['required', 'string', 'max:100'],
+    ]);
+
+    $users = config('helpdesk.users');
+    $username = $data['username'];
+
+    if (!isset($users[$username]) ||
+        !hash_equals(config('helpdesk.demo_password'), $data['password'])) {
+        return back()
+            ->withErrors(['username' => 'The username or password is incorrect.'])
+            ->withInput($request->only('username'));
+    }
+
+    $request->session()->regenerate();
+    $request->session()->put('helpdesk_user', $username);
+
+    recordHelpdeskActivity(helpdeskState(), $username, 'Signed in');
+
+    return redirect()->route('dashboard');
+})->middleware('throttle:10,1')->name('login.submit');
+
+Route::get('/dashboard', function (Request $request) {
+    $username = $request->session()->get('helpdesk_user');
+
+    if (!$username) {
+        return redirect()->route('login');
+    }
+
+    $users = config('helpdesk.users');
+    $user = $users[$username];
+    $state = helpdeskState();
+
+    $agents = array_filter($users, fn ($account) => $account['role'] === 'agent');
+    $tickets = $state['tickets'];
+
+    if ($user['role'] === 'agent') {
+        $tickets = array_filter(
+            $tickets,
+            fn ($ticket) => $ticket['assigned_to'] === $username
+        );
+    }
+
+    return view('dashboard', [
+        'user' => $user,
+        'tickets' => $tickets,
+        'agents' => $agents,
+        'activity' => $user['role'] === 'analyst'
+            ? array_reverse($state['activity'])
+            : [],
+    ]);
+})->name('dashboard');
+
+Route::post('/tickets/{id}/assign', function (Request $request, int $id) {
+    $username = $request->session()->get('helpdesk_user');
+
+    if (!$username) {
+        return redirect()->route('login');
+    }
+
+    $users = config('helpdesk.users');
+    abort_unless($users[$username]['role'] === 'officer', 403);
+
+    $data = $request->validate([
+        'agent' => ['required', 'string'],
+    ]);
+
+    $agent = $data['agent'];
+
+    if (($users[$agent]['role'] ?? null) !== 'agent') {
+        return back()->withErrors(['agent' => 'Choose one of the three agents.']);
+    }
+
+    $state = helpdeskState();
+    abort_unless(isset($state['tickets'][$id]), 404);
+
+    if ($state['tickets'][$id]['status'] !== 'Open') {
+        return back()->withErrors(['ticket' => 'Only open tickets can be assigned.']);
+    }
+
+    $state['tickets'][$id]['status'] = 'Assigned';
+    $state['tickets'][$id]['assigned_to'] = $agent;
+
+    recordHelpdeskActivity($state, $username, "Assigned ticket #{$id} to {$agent}");
+
+    return redirect()->route('dashboard')->with('message', 'Ticket assigned.');
+})->whereNumber('id')->name('tickets.assign');
+
+Route::post('/tickets/{id}/resolve', function (Request $request, int $id) {
+    $username = $request->session()->get('helpdesk_user');
+
+    if (!$username) {
+        return redirect()->route('login');
+    }
+
+    $users = config('helpdesk.users');
+    abort_unless($users[$username]['role'] === 'agent', 403);
+
+    $state = helpdeskState();
+    abort_unless(isset($state['tickets'][$id]), 404);
+    abort_unless($state['tickets'][$id]['assigned_to'] === $username, 403);
+
+    if ($state['tickets'][$id]['status'] !== 'Assigned') {
+        return back()->withErrors(['ticket' => 'Only assigned tickets can be resolved.']);
+    }
+
+    $state['tickets'][$id]['status'] = 'Resolved';
+
+    recordHelpdeskActivity($state, $username, "Resolved ticket #{$id}");
+
+    return redirect()->route('dashboard')->with('message', 'Ticket resolved.');
+})->whereNumber('id')->name('tickets.resolve');
+
+Route::post('/logout', function (Request $request) {
+    $username = $request->session()->get('helpdesk_user');
+
+    if ($username) {
+        recordHelpdeskActivity(helpdeskState(), $username, 'Signed out');
+    }
+
+    $request->session()->invalidate();
+    $request->session()->regenerateToken();
+
+    return redirect()->route('landing');
+})->name('logout');
