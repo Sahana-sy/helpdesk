@@ -33,5 +33,35 @@ return [
             'status' => 'Open',
             'assigned_to' => null,
         ],
+        4 => [
+            'title' => 'Staff computer does not start after a power cut',
+            'status' => 'Open',
+            'assigned_to' => null,
+        ],
+        5 => [
+            'title' => 'Microphone audio cuts out in the seminar room',
+            'status' => 'Open',
+            'assigned_to' => null,
+        ],
+        6 => [
+            'title' => 'Install spreadsheet software on the training lab computers',
+            'status' => 'Open',
+            'assigned_to' => null,
+        ],
+        7 => [
+            'title' => 'Replace a faulty keyboard at the library desk',
+            'status' => 'Open',
+            'assigned_to' => null,
+        ],
+        8 => [
+            'title' => 'Restore wired network access in the examination room',
+            'status' => 'Open',
+            'assigned_to' => null,
+        ],
+        9 => [
+            'title' => 'Shared scanner cannot send documents to the office computer',
+            'status' => 'Open',
+            'assigned_to' => null,
+        ],
     ],
 ];

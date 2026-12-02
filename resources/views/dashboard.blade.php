@@ -6,10 +6,6 @@
     <h1>Help Desk Dashboard</h1>
     <p>Signed in as {{ $user['name'] }} ({{ config('helpdesk.roles')[$user['role']] }}).</p>
 
-    <form method="POST" action="{{ route('logout') }}">
-        @csrf
-        <button type="submit">Sign out</button>
-    </form>
 
     @if (session('message'))
         <p class="message" role="status">{{ session('message') }}</p>
@@ -71,7 +67,7 @@
     </div>
 
     @if ($user['role'] === 'analyst')
-        <h2>Activity log</h2>
+        <h2 id="activity-log">Activity log</h2>
         <div class="table-wrap">
             <table>
                 <thead>

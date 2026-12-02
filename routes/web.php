@@ -6,10 +6,13 @@ use Illuminate\Support\Facades\Route;
 
 function helpdeskState(): array
 {
-    return Cache::get('it-centre-helpdesk.state', [
-        'tickets' => config('helpdesk.tickets'),
-        'activity' => [],
-    ]);
+    $state = Cache::get('it-centre-helpdesk.state', ['tickets' => [], 'activity' => []]);
+
+    // Include newly added demo tickets while keeping existing assignments and statuses.
+    $state['tickets'] = $state['tickets'] + config('helpdesk.tickets');
+    ksort($state['tickets']);
+
+    return $state;
 }
 
 function recordHelpdeskActivity(array $state, string $username, string $action): void
