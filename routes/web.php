@@ -1,28 +1,13 @@
 <?php
 
+use App\Support\HelpdeskStorage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 
 function helpdeskState(): array
 {
-    $path = helpdeskStatePath();
-    // Import existing tickets and activity on the first save after upgrading.
-    $state = File::exists($path)
-        ? json_decode(File::get($path), true, 512, JSON_THROW_ON_ERROR)
-        : Cache::get('it-centre-helpdesk.state', ['tickets' => [], 'activity' => []]);
-
-    // Include newly added demo tickets while keeping existing assignments and statuses.
-    $state['tickets'] = $state['tickets'] + config('helpdesk.tickets');
-    ksort($state['tickets']);
-
-    return $state;
-}
-
-function helpdeskStatePath(): string
-{
-    return storage_path('app/private/helpdesk-state.json');
+    return HelpdeskStorage::state();
 }
 
 function withHelpdeskStateLock(Closure $action)
@@ -35,19 +20,13 @@ function withHelpdeskStateLock(Closure $action)
     return $locks->lock('it-centre-helpdesk.state.lock', 10)->block(5, $action);
 }
 
-function recordHelpdeskActivity(array $state, string $username, string $action): array
+function recordHelpdeskActivity(array $state, string $username, string $action, ?int $ticketId = null): array
 {
-    $state['activity'][] = [
+    return HelpdeskStorage::saveActivity($state, [
         'time' => now('Asia/Colombo')->format('Y-m-d H:i:s'),
         'user' => $username,
         'action' => $action,
-    ];
-
-    $path = helpdeskStatePath();
-    File::ensureDirectoryExists(dirname($path));
-    File::replace($path, json_encode($state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL, 0600);
-
-    return $state;
+    ], $ticketId);
 }
 
 Route::view('/', 'landing')->name('landing');
@@ -132,7 +111,7 @@ Route::post('/tickets', function (Request $request) {
             'assigned_to' => null,
         ];
 
-        recordHelpdeskActivity($state, $username, "Created ticket #{$id}");
+        recordHelpdeskActivity($state, $username, "Created ticket #{$id}", $id);
 
         return redirect()->route('dashboard')->with('message', "Ticket #{$id} created.");
     });
@@ -169,7 +148,7 @@ Route::post('/tickets/{id}/assign', function (Request $request, int $id) {
         $state['tickets'][$id]['status'] = 'Assigned';
         $state['tickets'][$id]['assigned_to'] = $agent;
 
-        recordHelpdeskActivity($state, $username, "Assigned ticket #{$id} to {$agent}");
+        recordHelpdeskActivity($state, $username, "Assigned ticket #{$id} to {$agent}", $id);
 
         return redirect()->route('dashboard')->with('message', 'Ticket assigned.');
     });
@@ -196,7 +175,7 @@ Route::post('/tickets/{id}/resolve', function (Request $request, int $id) {
 
         $state['tickets'][$id]['status'] = 'Resolved';
 
-        recordHelpdeskActivity($state, $username, "Resolved ticket #{$id}");
+        recordHelpdeskActivity($state, $username, "Resolved ticket #{$id}", $id);
 
         return redirect()->route('dashboard')->with('message', 'Ticket resolved.');
     });

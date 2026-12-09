@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'use_database' => env('HELPDESK_USE_DATABASE', false),
+
     'demo_password' => 'Demo1234!',
 
     'roles' => [
