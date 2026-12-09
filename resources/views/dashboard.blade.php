@@ -78,6 +78,7 @@
 
     @if ($user['role'] === 'analyst')
         <h2 id="activity-log">Activity log</h2>
+        <p>Read-only history of dashboard visits, sign-ins, sign-outs, and ticket changes.</p>
         <div class="table-wrap">
             <table>
                 <thead>

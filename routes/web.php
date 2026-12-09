@@ -2,11 +2,16 @@
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 
 function helpdeskState(): array
 {
-    $state = Cache::get('it-centre-helpdesk.state', ['tickets' => [], 'activity' => []]);
+    $path = helpdeskStatePath();
+    // Import existing tickets and activity on the first save after upgrading.
+    $state = File::exists($path)
+        ? json_decode(File::get($path), true, 512, JSON_THROW_ON_ERROR)
+        : Cache::get('it-centre-helpdesk.state', ['tickets' => [], 'activity' => []]);
 
     // Include newly added demo tickets while keeping existing assignments and statuses.
     $state['tickets'] = $state['tickets'] + config('helpdesk.tickets');
@@ -15,12 +20,22 @@ function helpdeskState(): array
     return $state;
 }
 
-function withHelpdeskStateLock(Closure $action)
+function helpdeskStatePath(): string
 {
-    return Cache::lock('it-centre-helpdesk.state.lock', 10)->block(5, $action);
+    return storage_path('app/private/helpdesk-state.json');
 }
 
-function recordHelpdeskActivity(array $state, string $username, string $action): void
+function withHelpdeskStateLock(Closure $action)
+{
+    $locks = Cache::build([
+        'driver' => 'file',
+        'path' => storage_path('app/private/helpdesk-locks'),
+    ]);
+
+    return $locks->lock('it-centre-helpdesk.state.lock', 10)->block(5, $action);
+}
+
+function recordHelpdeskActivity(array $state, string $username, string $action): array
 {
     $state['activity'][] = [
         'time' => now('Asia/Colombo')->format('Y-m-d H:i:s'),
@@ -28,7 +43,11 @@ function recordHelpdeskActivity(array $state, string $username, string $action):
         'action' => $action,
     ];
 
-    Cache::forever('it-centre-helpdesk.state', $state);
+    $path = helpdeskStatePath();
+    File::ensureDirectoryExists(dirname($path));
+    File::replace($path, json_encode($state, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL, 0600);
+
+    return $state;
 }
 
 Route::view('/', 'landing')->name('landing');
@@ -67,7 +86,9 @@ Route::get('/dashboard', function (Request $request) {
 
     $users = config('helpdesk.users');
     $user = $users[$username];
-    $state = helpdeskState();
+    $state = withHelpdeskStateLock(
+        fn () => recordHelpdeskActivity(helpdeskState(), $username, 'Viewed dashboard')
+    );
 
     $agents = array_filter($users, fn ($account) => $account['role'] === 'agent');
     $tickets = $state['tickets'];
